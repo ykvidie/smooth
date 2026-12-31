@@ -9,7 +9,10 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::DeleteObject;
 use windows::Win32::Storage::EnhancedStorage::*;
-use windows::Win32::Storage::FileSystem::{FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME};
+use windows::Win32::Storage::FileSystem::{
+    FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
+    FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
+};
 use windows::Win32::Storage::Packaging::Appx::{GetStagedPackageOrigin, PackageOrigin, PackageOrigin_Inbox};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
@@ -464,7 +467,10 @@ enum Source {
 }
 impl Source {
     fn dir(path: &Path, subtree: bool) -> Option<Source> {
-        let h = unsafe { FindFirstChangeNotificationW(&HSTRING::from(path.as_os_str()), subtree, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME) }.ok()?;
+        Source::changes(path, subtree, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME)
+    }
+    fn changes(path: &Path, subtree: bool, what: FILE_NOTIFY_CHANGE) -> Option<Source> {
+        let h = unsafe { FindFirstChangeNotificationW(&HSTRING::from(path.as_os_str()), subtree, what) }.ok()?;
         (!h.is_invalid()).then_some(Source::Dir(h))
     }
     fn reg(root: HKEY, path: &str) -> Option<Source> {
@@ -535,6 +541,26 @@ fn wait_loop(mut sources: Vec<Source>, stop: Option<HANDLE>, post: Post<()>) {
     }
 }
 
+/// Reports what is in this file, now and whenever that changes; `None`: there is no such file. Sleeps in between.
+pub fn watch_file(path: PathBuf, post: Post<Option<String>>) {
+    crate::util::thread("file-watch", move || {
+        let source = path.parent().and_then(|d| Source::changes(d, false, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE));
+        let read = move || path.exists().then(|| smooth_core::store::read(&path)).flatten();
+        let last = std::sync::Mutex::new(read());
+        post(last.lock().unwrap().clone());
+        // The folder has other files too, and some programs save in several steps.
+        let look = move |()| {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            let (now, mut last) = (read(), last.lock().unwrap());
+            if now != *last {
+                last.clone_from(&now);
+                post(now);
+            }
+        };
+        wait_loop(source.into_iter().collect(), None, std::sync::Arc::new(look));
+    });
+}
+
 /// Reports whenever apps are installed or removed; sleeps in between.
 pub fn watch(post: Post<()>) {
     crate::util::thread("apps-watch", move || {
@@ -569,6 +595,26 @@ mod tests {
     fn programs_with_and_without_an_icon() {
         assert!(has_icon(&format!("{}\\explorer.exe", std::env::var("SystemRoot").unwrap())));
         assert!(!has_icon(&std::env::current_exe().unwrap().to_string_lossy()), "tests are built without one");
+    }
+    #[test]
+    fn watch_file_tells_what_is_in_it() {
+        let dir = std::env::temp_dir().join(format!("smooth-watch-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (f, (tx, rx)) = (dir.join("a.toml"), std::sync::mpsc::channel());
+        let tx = std::sync::Mutex::new(tx);
+        super::watch_file(f.clone(), std::sync::Arc::new(move |t| drop(tx.lock().unwrap().send(t))));
+        let next = |ms| rx.recv_timeout(std::time::Duration::from_millis(ms));
+        assert_eq!(next(5000), Ok(None));
+        std::fs::write(&f, "one").unwrap();
+        assert_eq!(next(5000), Ok(Some("one".into())));
+        // In place, and as long as before.
+        std::fs::write(&f, "two").unwrap();
+        assert_eq!(next(5000), Ok(Some("two".into())));
+        std::fs::write(dir.join("other"), "x").unwrap();
+        assert!(next(600).is_err());
+        std::fs::remove_file(&f).unwrap();
+        assert_eq!(next(5000), Ok(None));
+        let _ = std::fs::remove_dir_all(dir);
     }
     #[test]
     fn dir_watcher_hears_added_and_removed_shortcuts() {

@@ -1,0 +1,31 @@
+# Các ô của riêng bạn trên thanh Smooth. Lưu file này là ô hiện ra ngay.
+# Bỏ dấu "#" ở đầu các dòng ví dụ để dùng thử.
+#
+# name     tên của ô
+# icon     emoji, hoặc đường dẫn tới một ảnh
+# text     chữ trên ô
+# run      script (.ps1), chương trình, hoặc ['chương trình', 'tham số', 'tham số'].
+#          Dòng đầu in ra là chữ trên ô, các dòng sau hiện khi rê chuột.
+# every    số giây giữa hai lần chạy, thấp nhất 5; bỏ trống là 60
+# timeout  số giây tối đa cho một lần chạy, cao nhất 60; bỏ trống là 10
+# click    trang web, file, chương trình, hoặc danh sách như ở "run". Bỏ trống: bấm thì chạy lại script.
+#
+# Đặt đường dẫn trong '…' để mỗi dấu \ chỉ gõ một lần. Script chạy với quyền của bạn: chỉ dùng script bạn tin.
+# File .ps1 có chữ tiếng Việt phải lưu ở dạng "UTF-8 with BOM".
+
+#[youtube]
+#name = "YouTube"
+#icon = '🎬'
+#click = 'https://youtube.com'
+
+#[uptime]
+#name = "Máy bật từ lúc"
+#icon = '⏱'
+#run = ['powershell', '-NoProfile', '-Command', '(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString("g")']
+#every = 600
+
+#[mine]
+#name = "Script của tôi"
+#run = 'C:\scripts\cua-toi.ps1'
+#every = 300
+#click = 'https://example.com'

@@ -42,6 +42,7 @@ pub mod topic {
     pub const VIEW: u32 = 1 << 22;
     pub const UPDATE: u32 = 1 << 23;
     pub const PLAYERS: u32 = 1 << 24;
+    pub const TILES: u32 = 1 << 25;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -65,6 +66,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
+        What::Island(smooth_core::config::Island::Own(o)) | What::Widget(smooth_core::config::Island::Own(o)) => st.tile(*o).map_or_else(|| o.name(), |t| t.name.clone()),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
     }
 }
@@ -77,6 +79,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
+        What::Island(I::Own(_)) => TILES | ICONS,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
@@ -98,7 +101,7 @@ pub fn topics(w: &What) -> u32 {
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
-        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
+        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | TILES,
     }
 }
 
@@ -169,11 +172,14 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
-        What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
+        What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0 + TIP_LINE * t.matches('\n').count() as f32),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
     }
 }
+
+/// What every further line of a tip adds to it.
+const TIP_LINE: f32 = 18.0;
 
 /// Whether one simply takes the place of the other, as colours under a moving pointer do.
 pub fn flows(a: &What, b: &What) -> bool {
@@ -200,7 +206,7 @@ pub fn radius(w: &What, h: f32, liquid: bool) -> f32 {
         What::Island(_) => h / 2.0,
         What::Menu(_) => 22.0,
         What::Carried(_) => 18.0,
-        What::Tip(_) => h / 2.0,
+        What::Tip(_) => (h / 2.0).min(15.0),
         What::Widget(_) | What::Weather | What::Windows(_) => 30.0,
         _ => 34.0,
     }
@@ -225,7 +231,13 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 a.cut_left(9.0);
                 ui.p.fill(a.cut_left(16.0).center(16.0, 16.0), 5.0, c);
             }
-            ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text)
+            if !t.contains('\n') {
+                return ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text);
+            }
+            a = a.inset(11.0, 6.0);
+            for (i, line) in t.lines().enumerate() {
+                ui.text(line, a.cut_top(TIP_LINE), 12.5, if i == 0 { 600 } else { 400 }, if i == 0 { ui.c.text } else { ui.c.dim });
+            }
         }
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),

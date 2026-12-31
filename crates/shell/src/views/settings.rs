@@ -221,6 +221,8 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
+        // They bring their own; see `views::title`.
+        Island::Own(_) => "",
     }
 }
 
@@ -311,6 +313,27 @@ fn rows(l: &mut List, p: Page) {
             }
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+            }
+            l.section(tr("Your tiles"));
+            l.field(tr("New shortcut"), tr("A web page, file, folder or program"), Field::TileTo, "https://…  C:\\…");
+            l.field(tr("Its name"), "", Field::TileName, tr("Optional"));
+            l.button(tr("The icon comes by itself"), "", tr("Add shortcut"), Act::Submit(Field::TileTo));
+            l.button("tiles.toml", tr("Describe them in this file, and they appear on the bar"), tr("Open the file"), Act::TileFile);
+            if let Some(why) = &st.tiles_broken {
+                l.note(&format!("{} (tiles.toml:{why})", tr("This file cannot be read")));
+            }
+            for w in &st.tiles_wrong {
+                use smooth_core::tiles::Wrong;
+                l.note(&match w {
+                    Wrong::Name(n) => tr("This is not the name of a tile: {}").replace("{}", n),
+                    Wrong::Unknown(t, k) => tr("Unknown setting: {}").replace("{}", &format!("{t} → {k}")),
+                    Wrong::Value(t, k) => tr("This value cannot be used: {}").replace("{}", &format!("{t} → {k}")),
+                });
+            }
+            for t in &st.tiles {
+                let (id, on) = (t.id, cfg.bar.order.contains(&Island::Own(t.id)));
+                let wrong = st.live.get(&id).and_then(|l| l.wrong.as_deref()).unwrap_or("");
+                l.switch(&t.name, wrong, on, Act::Set(Rc::new(move |c| c.bar.show_own(id, !on))));
             }
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);

@@ -89,8 +89,56 @@ impl Engine {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+/// The id of an island from `tiles.toml`. A number that stands for its name, so that it is copied like every other island.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Own(u16);
+
+/// The names behind the numbers. One is never taken back, so a number always means the same tile.
+static OWN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(vec![]);
+
+impl Own {
+    /// More than anybody has; screen readers number the islands and have room for some two thousand.
+    const MOST: usize = 1000;
+    /// Small letters, digits and hyphens.
+    pub fn new(name: &str) -> Option<Own> {
+        let fine = (1..=40).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        let mut all = OWN.lock().unwrap_or_else(|e| e.into_inner());
+        let at = all.iter().position(|n| n == name).or_else(|| {
+            (fine && all.len() < Own::MOST).then(|| {
+                all.push(name.into());
+                all.len() - 1
+            })
+        })?;
+        Some(Own(at as u16))
+    }
+    pub fn name(self) -> String {
+        OWN.lock().unwrap_or_else(|e| e.into_inner())[self.0 as usize].clone()
+    }
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+    pub fn at(i: usize) -> Option<Own> {
+        (i < OWN.lock().unwrap_or_else(|e| e.into_inner()).len()).then_some(Own(i as u16))
+    }
+}
+impl std::fmt::Debug for Own {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.name())
+    }
+}
+impl Serialize for Own {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.name())
+    }
+}
+impl<'a> Deserialize<'a> for Own {
+    fn deserialize<D: serde::Deserializer<'a>>(d: D) -> Result<Own, D::Error> {
+        let name = String::deserialize(d)?;
+        Own::new(&name).ok_or_else(|| serde::de::Error::custom("not the name of a tile"))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Island {
     Status,
     Pill,
@@ -105,9 +153,12 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
+    /// One of the user's own.
+    Own(Own),
 }
 
 impl Island {
+    /// Those that Smooth brings along.
     pub const ALL: &'static [Island] = &[
         Island::Status,
         Island::Pill,
@@ -126,6 +177,41 @@ impl Island {
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
+    }
+    /// How it is written in the settings.
+    fn key(self) -> String {
+        match self {
+            Island::Status => "status",
+            Island::Pill => "pill",
+            Island::Apps => "apps",
+            Island::Memory => "memory",
+            Island::Cpu => "cpu",
+            Island::Disk => "disk",
+            Island::Network => "network",
+            Island::Ai => "ai",
+            Island::Github => "github",
+            Island::ScreenTime => "screen-time",
+            Island::Wallpaper => "wallpaper",
+            Island::Tray => "tray",
+            Island::ShowDesktop => "show-desktop",
+            Island::Own(o) => return format!("own:{}", o.name()),
+        }
+        .into()
+    }
+}
+impl Serialize for Island {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.key())
+    }
+}
+impl<'a> Deserialize<'a> for Island {
+    fn deserialize<D: serde::Deserializer<'a>>(d: D) -> Result<Island, D::Error> {
+        let key = String::deserialize(d)?;
+        let found = match key.strip_prefix("own:") {
+            Some(name) => Own::new(name).map(Island::Own),
+            None => Island::ALL.iter().copied().find(|i| i.key() == key),
+        };
+        found.ok_or_else(|| serde::de::Error::unknown_variant(&key, &["an island"]))
     }
 }
 
@@ -211,6 +297,8 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Own tiles that were taken off the bar. The others appear on it as soon as they are described.
+    pub own_hidden: Vec<Own>,
 }
 
 impl Bar {
@@ -223,6 +311,28 @@ impl Bar {
                 let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
                 self.order.insert(at, Island::Tray);
             }
+        }
+    }
+}
+
+impl Bar {
+    /// Give tiles that are new a place at the end of the row. Tells whether there were any.
+    pub fn admit(&mut self, tiles: &[Own]) -> bool {
+        let new: Vec<Island> = tiles.iter().filter(|t| !self.own_hidden.contains(t)).map(|t| Island::Own(*t)).filter(|i| !self.order.contains(i)).collect();
+        // Only as the last one has the button for the desktop its corner.
+        let at = self.order.len() - usize::from(self.order.last() == Some(&Island::ShowDesktop));
+        let any = !new.is_empty();
+        self.order.splice(at..at, new);
+        any
+    }
+    /// Put an own tile on the bar or take it off.
+    pub fn show_own(&mut self, tile: Own, on: bool) {
+        self.own_hidden.retain(|t| *t != tile);
+        if on {
+            self.admit(&[tile]);
+        } else {
+            self.order.retain(|i| *i != Island::Own(tile));
+            self.own_hidden.push(tile);
         }
     }
 }
@@ -367,6 +477,7 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            own_hidden: vec![],
         }
     }
 }
@@ -544,6 +655,22 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn own_tiles_have_a_place_on_the_bar() {
+        assert!(Own::new("Gold").is_none() && Own::new("").is_none() && Own::new("a b").is_none() && Own::new(&"a".repeat(41)).is_none());
+        let [gold, server] = ["gold", "server"].map(|n| Own::new(n).unwrap());
+        assert_eq!((Own::new("gold"), Own::at(gold.index()), gold.name().as_str()), (Some(gold), Some(gold), "gold"));
+        let mut c = Config::parse("[bar]\norder = [\"own:gold\", \"status\", \"pill\", \"apps\", \"screen-time\", \"show-desktop\"]");
+        assert_eq!((c.bar.order[0], c.bar.order[4]), (Island::Own(gold), Island::ScreenTime));
+        assert!(c.bar.admit(&[gold, server]) && !c.bar.admit(&[gold, server]));
+        assert_eq!(c.bar.order[5..], [Island::Own(server), Island::ShowDesktop]);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.show_own(gold, false);
+        assert!(!c.bar.admit(&[gold, server]) && !c.bar.order.contains(&Island::Own(gold)));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.show_own(gold, true);
+        assert!(c.bar.order.contains(&Island::Own(gold)) && c.bar.own_hidden.is_empty());
     }
     #[test]
     fn languages_round_trip() {

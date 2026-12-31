@@ -75,11 +75,14 @@ fn snap(win: isize) -> Rc<Snap> {
 
 // Numbers for places: the surface, whether it is the scrolled part, and which one in it.
 const GROUP: usize = 0x7ffff;
+/// From here on they are the user's own tiles.
+const OWN: usize = 64;
 fn surface_no(s: Slot) -> usize {
     match s {
         Slot::Menu => 1,
         Slot::Sheet => 2,
         Slot::Pop => 3,
+        Slot::Bar(Island::Own(o)) => OWN + o.index(),
         Slot::Bar(i) => 4 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
     }
 }
@@ -95,6 +98,7 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
         1 => Slot::Menu,
         2 => Slot::Sheet,
         3 => Slot::Pop,
+        n if n >= OWN => Slot::Bar(Island::Own(smooth_core::config::Own::at(n - OWN)?)),
         n => Slot::Bar(*Island::ALL.get(n.checked_sub(4)?)?),
     };
     let n = id & 0x3ffff;
@@ -461,12 +465,14 @@ mod tests {
     use super::*;
     #[test]
     fn numbers_lead_back_to_places() {
-        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
+        let own = ["uia-a", "uia-b"].map(|n| Island::Own(smooth_core::config::Own::new(n).unwrap()));
+        assert!(Island::ALL.len() + 4 <= OWN);
+        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(Island::ALL.iter().copied().chain(own).map(Slot::Bar));
         for s in slots {
             for p in [Place::Chrome(0), Place::Chrome(7), Place::Body(0), Place::Body(900)] {
                 assert_eq!(decode(encode(s, p)), Some((s, p)));
             }
         }
-        assert_eq!(decode(0), None);
+        assert_eq!((decode(0), decode((OWN + 1000) << 20)), (None, None));
     }
 }

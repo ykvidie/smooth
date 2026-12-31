@@ -9,6 +9,8 @@ those who use Smooth: what they will notice, in plain words.
 
 - Paired Bluetooth headphones and speakers can be connected and disconnected from quick settings.
 - Liquid Glass: rounder, clearer glass that moves, with stronger text. It can be switched off in Settings → Appearance, where its transparency is set, and the bar can have its own while a window is maximised.
+- Shortcuts on the bar to anything: paste a web address or the path of a file, folder or program under Settings → Bar → Your tiles.
+- Your own islands on the bar: describe an icon, a text and what a click opens in `tiles.toml`, and let a script keep the text up to date. The file opens from Settings → Bar → Your tiles.
 - Every island's panel now grows out of it, as Start does.
 - The pill with the greeting can be dragged left or right along the bar, like the other islands.
 - The scroll bar of a long panel can be taken with the pointer and dragged.

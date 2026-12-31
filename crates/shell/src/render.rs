@@ -220,6 +220,23 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
+        "own" | "own-menu" | "own-tip" | "own-settings" => {
+            let file = "[gold]\nname = 'Giá vàng'\nicon = '🪙'\nrun = 'x'\n[notes]\nname = 'Notepad'\nicon = 'C:\\Windows\\System32\\notepad.exe'\n[server]\nname = 'Server'\ntext = 'online'\nrun = 'x'\ncolour = 1\n";
+            let b = smooth_core::tiles::parse(file).unwrap_or_default();
+            let ids: Vec<_> = b.tiles.iter().map(|t| t.id).collect();
+            st.cfg.bar.order.retain(|i| !matches!(i, Island::Wallpaper | Island::Github | Island::Memory));
+            st.cfg.bar.admit(&ids);
+            (st.tiles, st.tiles_wrong) = (b.tiles, b.wrong);
+            let live = smooth_core::tiles::Live { text: Some("84,2 tr".into()), more: "Mua 84,0\nBán 84,4".into(), ..Default::default() };
+            st.live.insert(ids[0], live);
+            st.live.insert(ids[2], smooth_core::tiles::Live { wrong: Some(tr("It took too long and was stopped").into()), ..Default::default() });
+            match name {
+                "own" => return Some(vec![]),
+                "own-menu" => What::Menu(Menu::Tile(ids[0])),
+                "own-tip" => What::Tip("Giá vàng\nMua 84,0\nBán 84,4".into()),
+                _ => What::Settings(Page::Bar),
+            }
+        }
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),

@@ -102,6 +102,22 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
+        Menu::Tile(o) => {
+            let mut v = vec![];
+            if st.tile(*o).is_some_and(|t| !t.run.is_empty()) {
+                v.push(i(g::REFRESH, tr("Run again"), Act::TileRun(*o)));
+            }
+            let (own, key) = (*o, State::tile_key(*o));
+            v.push(i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(key.clone())));
+            if st.cfg.bar.icons.contains_key(&key) {
+                v.push(i(g::RESTART, tr("Original icon"), Act::ResetIcon(key)));
+            }
+            v.push(i(g::HIDE, tr("Hide this tile"), Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.bar.show_own(own, false)))));
+            v.push(i(g::EDIT, tr("Open the file"), Act::TileFile));
+            v.push(None);
+            v.extend(items(st, monitor, &Menu::Bar));
+            v
+        }
         Menu::Language => {
             let now = st.cfg.general.language.as_str();
             let line = |code: &str, label: &str| {

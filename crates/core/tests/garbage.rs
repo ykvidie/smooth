@@ -129,6 +129,12 @@ fn typed_text() {
     });
 }
 
+#[test]
+fn own_tiles() {
+    feed(&["[gold]\nname = \"Giá vàng\"\nicon = 'C:\\a.png'\nrun = ['a', \"b\"]\nevery = 300\ntimeout = 5\nclick = 'https://x.y'\n[b]\ntext = \"…\"\n"], |t| drop(smooth_core::tiles::parse(t)));
+    feed(&["84,2 tr\r\nMua 84,0\r\n\u{1b}[31mBán\n"], |t| drop(smooth_core::tiles::said(t)));
+}
+
 fn toml_of(c: &config::Config) -> String {
     let p = std::env::temp_dir().join(format!("smooth-garbage-{}.toml", std::process::id()));
     c.save(&p).unwrap();

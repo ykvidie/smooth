@@ -72,6 +72,8 @@ pub enum Tick {
     Github,
     Limits,
     Agents,
+    /// The scripts of own tiles.
+    Tiles,
     /// Is there a new version?
     Update,
     /// What an update has left behind can go.
@@ -356,6 +358,7 @@ impl App {
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
+        os::apps::watch_file(file("tiles.toml"), a.link.post(Msg::Tiles));
         a.refresh_apps();
         a.wallpaper();
         a.power();
@@ -518,6 +521,7 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
+        self.plan_tiles();
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
@@ -552,6 +556,57 @@ impl App {
         }
     }
 
+    // Own tiles.
+
+    /// Their file was read for the first time, or has changed.
+    pub fn read_tiles(&mut self, text: Option<String>) {
+        use smooth_core::tiles::{self, Book};
+        let st = &mut self.st;
+        self.dirty |= topic::TILES;
+        let Book { tiles, wrong } = match text.map_or(Ok(Book::default()), |t| tiles::parse(&t)) {
+            Ok(b) => b,
+            // Halfway through a change; what was there stays.
+            Err(why) => return st.tiles_broken = Some(why),
+        };
+        tiles::renew(&st.tiles, &tiles, &mut st.live);
+        let ids: Vec<_> = tiles.iter().map(|t| t.id).collect();
+        (st.tiles, st.tiles_wrong, st.tiles_broken) = (tiles, wrong, None);
+        if st.cfg.bar.clone().admit(&ids) {
+            self.set(|c| {
+                c.bar.admit(&ids);
+            });
+        }
+    }
+    /// The tiles on the bar with a script that is not running, and how long each still has. Nobody asks while the bar is away.
+    fn next_tiles(&self) -> Vec<(Duration, smooth_core::config::Own)> {
+        let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
+        if !bar || self.st.live.values().filter(|l| l.running).count() >= smooth_core::tiles::TOGETHER {
+            return vec![];
+        }
+        let (now, new) = (Instant::now(), smooth_core::tiles::Live::default());
+        let shown = self.st.tiles.iter().filter(|t| self.st.cfg.bar.order.contains(&Island::Own(t.id)));
+        shown.filter_map(|t| Some((smooth_core::tiles::wait(t, self.st.live.get(&t.id).unwrap_or(&new), now)?, t.id))).collect()
+    }
+    pub fn plan_tiles(&mut self) {
+        self.cancel(Tick::Tiles);
+        if let Some((wait, _)) = self.next_tiles().into_iter().min() {
+            self.at(Tick::Tiles, Instant::now() + wait);
+        }
+    }
+    fn run_tiles(&mut self) {
+        // Those that have waited longest come first, so that none is forgotten when there are many.
+        let mut due: Vec<_> = self.next_tiles().into_iter().filter(|t| t.0.is_zero()).map(|t| t.1).collect();
+        due.sort_by_key(|id| self.st.live.get(id).and_then(|l| l.at));
+        let free = smooth_core::tiles::TOGETHER - self.st.live.values().filter(|l| l.running).count().min(smooth_core::tiles::TOGETHER);
+        for id in due.into_iter().take(free) {
+            let Some(t) = self.st.tile(id).cloned() else { continue };
+            let l = self.st.live.entry(id).or_default();
+            (l.running, l.at) = (true, Some(Instant::now()));
+            jobs::tile(&self.link, t);
+        }
+        self.plan_tiles();
+    }
+
     fn tick(&mut self, t: Tick) {
         match t {
             Tick::Minute => {
@@ -568,6 +623,7 @@ impl App {
                 }
                 self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
             }
+            Tick::Tiles => self.run_tiles(),
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
                     Some(What::Widget(i)) => Some(*i),
@@ -1055,6 +1111,17 @@ impl App {
                 self.refresh_search();
                 self.dirty |= topic::APPS | topic::SEARCH;
             }
+            Msg::Tiles(text) => self.read_tiles(text),
+            Msg::Tile(asked, got) => {
+                let was = st.live.get(&asked.id).map(|l| (l.text.clone(), l.more.clone(), l.wrong.clone()));
+                smooth_core::tiles::answer(&asked, &st.tiles, &mut st.live, got);
+                // Nothing is painted for an answer that is the same as before.
+                if was != st.live.get(&asked.id).map(|l| (l.text.clone(), l.more.clone(), l.wrong.clone())) {
+                    self.dirty |= topic::TILES;
+                }
+                self.plan_tiles();
+            }
+            Msg::NotOpened(name) => self.say(tr("That did not work"), &name),
             Msg::AppsChanged => {
                 self.apps_changed(1200);
             }

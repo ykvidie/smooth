@@ -184,6 +184,25 @@ can put a limit on the bar:
 `used` is a percentage unless there is an `of`. `resets_at` is a date or Unix seconds, `minutes` is how long the limit runs; both
 may be left out. For several accounts, give a list of these, or `{"accounts": [...]}`. The file is read again every few minutes.
 
+## Your own islands
+
+For a shortcut, paste an address or a path under *Settings → Bar → Your tiles* and choose *Add shortcut*; the icon comes by itself. *Change icon…* in the menu of a tile takes any picture.
+
+For everything else, *Open the file* there opens `%LOCALAPPDATA%\Smooth\tiles.toml`. What is described there appears on the bar when the file is saved:
+
+```toml
+[build]
+name  = "Build"
+icon  = '🔨'
+run   = 'C:\scripts\build-state.ps1'
+every = 120
+click = 'https://example.com/builds'
+```
+
+The first line a script prints goes on the island, the others show when you point at it. `run` takes a `.ps1`, a program, or a list such as
+`['python', 'C:\scripts\state.py']`; `text` is for a tile without a script. A script has 10 seconds (`timeout`), runs only while the bar is there,
+and has your rights, so use only those you trust. A `.ps1` with letters such as é has to be saved as *UTF-8 with BOM*.
+
 ## Known limits
 
 - Virtual desktops and Win+Tab stay with Windows.

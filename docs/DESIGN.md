@@ -277,6 +277,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | | |
 |---|---|
 | `config.toml` | settings; a wrong value falls back alone, an unreadable file is kept as `config.broken.toml` |
+| `tiles.toml` | the user's own islands; Smooth reads it whenever it changes and only ever adds shortcuts at its end |
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
 | `stash` | the pictures that were copied |
 | `taskbar.txt` | there only while the taskbar is hidden |
@@ -297,6 +298,19 @@ Every file is written next to the old one and then swapped in, so a power cut le
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.
 - `SMOOTH_SCREEN=1` uses that monitor only, counted from 0; `1,2` uses both. `SMOOTH_TEST=1` is for automatic checks: the program takes neither the focus nor the clipboard.
 - `cargo run -p smooth-platform --example probe -- <part>` prints what the platform layer sees.
+
+## Own tiles
+
+`core/tiles.rs` reads `tiles.toml` and decides which script is due, `platform/script.rs` runs one, and `App::demand` plans them like everything else that
+costs something: while the bar is away, nothing runs.
+
+- The settings are written as a whole with every change, so a file that people edit by hand while Smooth runs has to be another one.
+- *Add shortcut* writes the old text, untouched, with the new tile behind it, and only if reading the result gives all the old tiles and the new one.
+- A script starts suspended and is put into a job before it begins. So whatever it starts ends with it: after the time limit, when it is done, and when
+  Smooth is killed. Without that, a child that keeps the pipe open would hold up the answer for as long as it lives.
+- PowerShell goes on after a mistyped command and ends as if all were well. No answer but a complaint therefore counts as failed.
+- `Island::Own` holds a number for the name of a tile, so that an island stays something to copy. Numbers are never used again, as screen readers know
+  the islands by them.
 
 ## Left out on purpose
 

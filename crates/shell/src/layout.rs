@@ -20,7 +20,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
-    items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    // Likewise an own tile that is not described at the moment.
+    items.retain(|i| !matches!(i.kind, Island::Tray | Island::Own(_)) || i.w > 0.0);
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
@@ -171,6 +172,27 @@ mod tests {
         }
         let width = bar::size(&st, &sh, ctx, Island::Tray).0;
         assert!(width > 42.0 && width <= ctx.w * 0.2);
+    }
+
+    #[test]
+    fn own_tiles_keep_their_place_while_nobody_describes_them() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(2560.0, 1440.0);
+        let own = |n| Island::Own(smooth_core::config::Own::new(n).unwrap());
+        let before = islands(&st, &sh, &mut ctx, None);
+        st.cfg.bar.order.splice(0..0, [own("layout-a"), own("layout-b")]);
+        assert_eq!(islands(&st, &sh, &mut ctx, None), before);
+        st.tiles = smooth_core::tiles::parse(&format!("[layout-b]\ntext = '{}'\n[layout-c]\n", "long ".repeat(30))).unwrap().tiles;
+        let v = islands(&st, &sh, &mut ctx, None);
+        assert_eq!((v.len(), v[0].0), (before.len() + 1, own("layout-b")));
+        assert!(v[0].1.w > 180.0 && v[0].1.w <= 220.0);
+        // An icon chosen for it takes the place of the one in the file, or of none.
+        let plain = bar::size(&st, &sh, ctx, own("layout-b")).0;
+        st.cfg.bar.icons.insert("own:layout-b".into(), "C:\\a.png".into());
+        assert_eq!(st.tile_icon(&st.tiles[0]), "C:\\a.png");
+        assert!(bar::size(&st, &sh, ctx, own("layout-b")).0 > plain);
+        // Without a text or an icon it shows its name.
+        assert!(bar::size(&st, &sh, ctx, own("layout-c")).0 > 30.0);
     }
 
     #[test]

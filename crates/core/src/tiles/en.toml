@@ -1,0 +1,31 @@
+# Your own islands on the bar of Smooth. Save this file and they appear at once.
+# Take the "#" away in front of an example to try it.
+#
+# name     what it is called
+# icon     an emoji, or the path of a picture
+# text     what it says
+# run      a script (.ps1), a program, or ['program', 'what', 'it', 'is', 'told'].
+#          The first line it prints goes on the island, the others show when you point at it.
+# every    seconds between two runs, at least 5; 60 if left out
+# timeout  seconds until a run is stopped, at most 60; 10 if left out
+# click    a web page, a file, a program, or a list like in "run". Left out: a click runs the script again.
+#
+# Put paths between '…', then every \ is written once. Scripts run with your rights: use only those you trust.
+# A .ps1 with letters such as é or ü has to be saved as "UTF-8 with BOM".
+
+#[youtube]
+#name = "YouTube"
+#icon = '🎬'
+#click = 'https://youtube.com'
+
+#[uptime]
+#name = "Running since"
+#icon = '⏱'
+#run = ['powershell', '-NoProfile', '-Command', '(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString("g")']
+#every = 600
+
+#[mine]
+#name = "My script"
+#run = 'C:\scripts\mine.ps1'
+#every = 300
+#click = 'https://example.com'

@@ -9,6 +9,7 @@ use smooth_core::config::{Ai, Count, Detail, DiskShows, Island, Number};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::tiles::Tile;
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
@@ -72,13 +73,17 @@ pub fn draw(ui: &mut Ui, i: Island) {
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
-        s.alt = Act::Open(What::Menu(Menu::Bar));
+        s.alt = Act::Open(What::Menu(match i {
+            Island::Own(o) => Menu::Tile(o),
+            _ => Menu::Bar,
+        }));
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
             Island::ShowDesktop => Some(s.label.clone()),
+            Island::Own(o) => st.tile(o).map(|t| own_tip(st, t)),
             _ => None,
         };
     }
@@ -102,6 +107,10 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Own(o) => {
+            let wrong = st.live.get(&o).and_then(|l| l.wrong.as_deref());
+            st.tile(o).map(|t| own_text(st, t)).into_iter().chain(wrong).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")
+        }
         _ => String::new(),
     }
 }
@@ -140,8 +149,54 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::Own(o) => {
+            let t = st.tile(o)?;
+            let act = match (t.click.is_empty(), t.run.is_empty()) {
+                (false, _) => Act::TileOpen(o),
+                (true, false) => Act::TileRun(o),
+                (true, true) => Act::None,
+            };
+            Some((t.name.clone(), act))
+        }
         Island::Status | Island::Apps | Island::Tray => None,
     }
+}
+
+/// What an own tile says: the last answer of its script, or what its file has.
+fn own_text<'a>(st: &'a State, t: &'a Tile) -> &'a str {
+    st.live.get(&t.id).and_then(|l| l.text.as_deref()).unwrap_or(&t.text)
+}
+/// Its name, what the script said below the first line, and why the last run failed.
+fn own_tip(st: &State, t: &Tile) -> String {
+    let l = st.live.get(&t.id);
+    let more = l.map(|l| l.more.as_str()).filter(|m| !m.is_empty());
+    [Some(t.name.as_str()), more, l.and_then(|l| l.wrong.as_deref())].into_iter().flatten().collect::<Vec<_>>().join("\n")
+}
+/// Own tiles are at most so wide, without the space around the text.
+const OWN_TEXT: f32 = 180.0;
+fn own(f: &mut Flow, st: &State, t: &Tile) {
+    let (c, icon) = (f.c, st.tile_icon(t));
+    let failed = st.live.get(&t.id).is_some_and(|l| l.wrong.is_some());
+    // With nothing to show yet, the name says what will be here.
+    let text = Some(own_text(st, t)).filter(|s| !s.is_empty()).or(icon.is_empty().then_some(t.name.as_str()));
+    // A lone picture sits in a circle.
+    f.x = if text.is_none() && !failed { (f.h - 22.0) / 2.0 } else { 14.0 };
+    if smooth_core::tiles::is_picture(icon) {
+        f.add(22.0, |ui, r| ui.picture(&IconRef::File(icon.into()), r.center(20.0, 20.0)));
+    } else if !icon.is_empty() {
+        let w = f.sh.measure(icon, 16.0, 400, None).0.ceil().clamp(22.0, 60.0);
+        f.add(w, |ui, r| ui.center(icon, r, 16.0, 400, c.text));
+    }
+    if let Some(s) = text {
+        f.gap(if icon.is_empty() { 0.0 } else { 7.0 });
+        let w = (f.sh.measure(s, 13.0, 600, None).0.ceil() + 1.0).min(OWN_TEXT);
+        f.add(w, |ui, r| ui.text(s, r, 13.0, 600, if failed { c.dim } else { c.text }));
+    }
+    if failed {
+        f.gap(6.0);
+        f.icon(g::WARNING, 13.0, c.warn);
+    }
+    f.gap(if text.is_none() && !failed { (f.h - 22.0) / 2.0 } else { 14.0 });
 }
 
 /// The AI accounts on the bar, each with the limit that stands for it.
@@ -267,6 +322,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::Own(o) => return st.tile(o).into_iter().for_each(|t| own(f, st, t)),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);

@@ -416,6 +416,31 @@ impl App {
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
             }
+            Act::TileOpen(id) => {
+                if let Some(t) = self.st.tile(id) {
+                    jobs::tile_open(&self.link, t);
+                    self.expect();
+                    self.close(false);
+                }
+            }
+            Act::TileRun(id) => {
+                if let Some(l) = self.st.live.get_mut(&id) {
+                    l.at = None;
+                }
+                self.plan_tiles();
+            }
+            Act::TileFile => {
+                self.expect();
+                self.close(false);
+                util::thread("open", || {
+                    let f = crate::app::file("tiles.toml");
+                    if let Ok(mut new) = std::fs::File::create_new(&f) {
+                        let _ = std::io::Write::write_all(&mut new, smooth_core::tiles::template().replace('\n', "\r\n").as_bytes());
+                    }
+                    // Few computers have a program for such files, but all have this one.
+                    util::run("notepad.exe", &format!("\"{}\"", f.display()), false);
+                });
+            }
             Act::Claude(to) => {
                 let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };
                 match &done {
@@ -621,6 +646,44 @@ impl App {
                         }
                     });
                 }
+            }
+            Field::TileTo | Field::TileName => {
+                use smooth_core::tiles::{self, Target};
+                let Some(to) = tiles::target(self.st.draft(Field::TileTo)) else {
+                    if !self.st.draft(Field::TileTo).trim().is_empty() {
+                        self.say(tr("That did not work"), tr("This is neither an address nor a full path"));
+                    }
+                    return;
+                };
+                if let Target::Path(p) = &to {
+                    // A network drive may take its time, but whoever adds something from it has just been there.
+                    if !std::path::Path::new(p).exists() {
+                        return self.say(tr("That did not work"), &tr("Not found: {}").replace("{}", p));
+                    }
+                }
+                let at = crate::app::file("tiles.toml");
+                let was = match std::fs::read(&at) {
+                    Ok(b) => String::from_utf8(b).ok(),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(tiles::template().replace('\n', "\r\n")),
+                    Err(_) => None,
+                };
+                let Some((text, id)) = was.and_then(|t| tiles::with_shortcut(&t, self.st.draft(Field::TileName), &to)) else {
+                    return self.say(tr("That did not work"), &format!("{}: tiles.toml", tr("This file cannot be read")));
+                };
+                if let Err(e) = smooth_core::store::write_atomic(&at, text.as_bytes()) {
+                    return self.say(tr("That did not work"), &e.to_string());
+                }
+                for f in [Field::TileTo, Field::TileName] {
+                    self.st.drafts.insert(f, TextBox::default());
+                }
+                self.set_field(None);
+                self.dirty |= topic::EDIT;
+                // One of that name may have been hidden before, or had another icon.
+                self.set(|c| {
+                    c.bar.icons.remove(&State::tile_key(id));
+                    c.bar.show_own(id, true);
+                });
+                self.read_tiles(Some(text));
             }
             Field::Limits => {
                 // Explorer copies paths in quotes.

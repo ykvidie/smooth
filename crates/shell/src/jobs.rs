@@ -7,6 +7,7 @@ use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, Picture, Rich, StashKind};
+use smooth_core::tiles::Tile;
 use smooth_core::usage::{self, Plan};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -72,6 +73,12 @@ pub enum Msg {
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
+    /// What is in `tiles.toml`, if there is one.
+    Tiles(Option<String>),
+    /// What the script of a tile answered, or why it did not.
+    Tile(Tile, Result<String, String>),
+    /// What was clicked could not be opened.
+    NotOpened(String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
@@ -310,6 +317,31 @@ pub fn stamps(link: &Link, texts: Vec<&'static str>, size: f32, cell: f32, scale
 pub fn wallpapers(link: &Link) {
     let link = link.clone();
     thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
+}
+
+/// Ask the script of a tile.
+pub fn tile(link: &Link, t: Tile) {
+    let link = link.clone();
+    thread("tile", move || {
+        use os::script::Fail;
+        let got = os::script::run(&t.run, t.timeout).map_err(|e| match e {
+            Fail::Missing => tr("Not found: {}").replace("{}", &t.run[0]),
+            Fail::Slow => tr("It took too long and was stopped").into(),
+            Fail::Much => tr("It said too much and was stopped").into(),
+            Fail::Code(n, why) if why.is_empty() => tr("It ended with error {}").replace("{}", &n.to_string()),
+            Fail::Code(_, why) => why,
+        });
+        link.send(Msg::Tile(t, got));
+    });
+}
+/// Open what a click on a tile leads to.
+pub fn tile_open(link: &Link, t: &Tile) {
+    let (link, name, click) = (link.clone(), t.name.clone(), t.click.clone());
+    thread("open", move || {
+        if !os::script::start(&click) {
+            link.send(Msg::NotOpened(name));
+        }
+    });
 }
 
 static QUERY: AtomicU64 = AtomicU64::new(0);

@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, Config, Island, Own};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -12,6 +12,7 @@ use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
+use smooth_core::tiles::{Live, Tile, Wrong};
 use smooth_core::usage::Plan;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -66,6 +67,8 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    /// One of the user's own tiles.
+    Tile(Own),
     Power,
     /// The languages to choose from.
     Language,
@@ -114,6 +117,9 @@ pub enum Field {
     Calendar,
     /// A file or address with limits.
     Limits,
+    /// What a new shortcut opens, and its name.
+    TileTo,
+    TileName,
     Name,
     Font,
     Filter,
@@ -252,6 +258,12 @@ pub enum Act {
     /// One place up (true) or down in the list of AI accounts.
     MoveAccount(String, bool),
     Autostart(bool),
+    /// What a click on an own tile opens.
+    TileOpen(Own),
+    /// Ask its script again now.
+    TileRun(Own),
+    /// Open the file that describes them.
+    TileFile,
     Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
@@ -425,6 +437,12 @@ pub struct State {
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
 
+    /// The user's own islands, what their scripts say, and what is not right about their file.
+    pub tiles: Vec<Tile>,
+    pub live: HashMap<Own, Live>,
+    pub tiles_wrong: Vec<Wrong>,
+    pub tiles_broken: Option<String>,
+
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
@@ -473,6 +491,17 @@ pub struct State {
 }
 
 impl State {
+    /// What an own tile is called among the icons that were chosen for apps.
+    pub fn tile_key(id: Own) -> String {
+        format!("own:{}", id.name())
+    }
+    /// The icon that was chosen for a tile, or else the one in its file.
+    pub fn tile_icon<'a>(&'a self, t: &'a Tile) -> &'a str {
+        self.cfg.bar.icons.get(&State::tile_key(t.id)).unwrap_or(&t.icon)
+    }
+    pub fn tile(&self, id: Own) -> Option<&Tile> {
+        self.tiles.iter().find(|t| t.id == id)
+    }
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
@@ -519,6 +548,10 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
+            tiles: vec![],
+            live: Default::default(),
+            tiles_wrong: vec![],
+            tiles_broken: None,
             weather: None,
             towns: vec![],
             events: vec![],
